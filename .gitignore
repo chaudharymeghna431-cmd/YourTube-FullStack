@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Next.js
+yourtube/.next/
+yourtube/out/
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+
+# Firebase credentials
+server/config/serviceAccountKey.json
+**/serviceAccountKey.json
+
+# Build files
+dist/
+build/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+# Demo videos
+server/uploads/*.mp4
+yourtube/public/video/*.mp4
