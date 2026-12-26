@@ -11,6 +11,9 @@ const historyschema = mongoose.Schema(
       ref: "videofiles",
       required: true,
     },
+    positionSeconds: { type: Number, default: 0, min: 0 },
+    durationSeconds: { type: Number, default: 0, min: 0 },
+    completed: { type: Boolean, default: false },
     likedon: { type: Date, default: Date.now },
   },
   {

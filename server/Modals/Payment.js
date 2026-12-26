@@ -9,6 +9,12 @@ const paymentSchema = new mongoose.Schema(
       index: true,
     },
 
+    clientRequestId: {
+      type: String,
+      maxlength: 64,
+      default: undefined,
+    },
+
     subscriptionId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Subscription",
@@ -42,7 +48,7 @@ const paymentSchema = new mongoose.Schema(
 
     paymentStatus: {
       type: String,
-      enum: ["pending", "success", "failed", "cancelled"],
+      enum: ["pending", "verifying", "success", "failed", "cancelled"],
       default: "pending",
       required: true,
     },
@@ -73,6 +79,11 @@ const paymentSchema = new mongoose.Schema(
       default: null,
     },
 
+    verificationStartedAt: {
+      type: Date,
+      default: null,
+    },
+
     invoiceNumber: {
       type: String,
       default: null,
@@ -85,6 +96,7 @@ const paymentSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+    autoIndex: false,
   }
 );
 
@@ -93,8 +105,19 @@ paymentSchema.index(
   { razorpayOrderId: 1 },
   {
     unique: true,
+    name: "unique_razorpay_order_id_string",
     partialFilterExpression: {
       razorpayOrderId: { $type: "string" },
+    },
+  }
+);
+
+paymentSchema.index(
+  { userId: 1, clientRequestId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      clientRequestId: { $type: "string" },
     },
   }
 );
@@ -104,6 +127,7 @@ paymentSchema.index(
   { razorpayPaymentId: 1 },
   {
     unique: true,
+    name: "unique_razorpay_payment_id_string",
     partialFilterExpression: {
       razorpayPaymentId: { $type: "string" },
     },

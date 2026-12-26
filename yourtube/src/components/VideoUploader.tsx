@@ -18,7 +18,16 @@ const generateThumbnail = (file: File): Promise<string> => {
     video.muted = true;
 
     video.onloadedmetadata = () => {
-      video.currentTime = Math.min(1, video.duration / 2);
+      try {
+        if (!Number.isFinite(video.duration) || video.duration <= 0) {
+          throw new Error("Video duration is unavailable");
+        }
+
+        video.currentTime = Math.min(1, video.duration / 2);
+      } catch (error) {
+        URL.revokeObjectURL(objectUrl);
+        reject(error);
+      }
     };
 
     video.onseeked = () => {
@@ -119,8 +128,13 @@ const VideoUploader = ({ channelId, channelName }: any) => {
       setIsUploading(true);
       setUploadProgress(0);
 
-      // Generate video thumbnail
-      const thumbnail = await generateThumbnail(videoFile);
+      // Generate video thumbnail when the browser can decode the file.
+      let thumbnail = "";
+      try {
+        thumbnail = await generateThumbnail(videoFile);
+      } catch (error) {
+        console.warn("Thumbnail generation failed:", error);
+      }
 
       const formdata = new FormData();
 
@@ -145,7 +159,11 @@ const VideoUploader = ({ channelId, channelName }: any) => {
       setUploadProgress(100);
       setUploadComplete(true);
 
-      toast.success("Video uploaded successfully!");
+      toast.success(
+        thumbnail
+          ? "Video uploaded successfully!"
+          : "Video uploaded successfully without a thumbnail."
+      );
       resetForm();
     } catch (error) {
       console.error("Error uploading video:", error);

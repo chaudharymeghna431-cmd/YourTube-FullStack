@@ -3,9 +3,7 @@ import path from "path";
 import mongoose from "mongoose";
 
 import video from "../Modals/video.js";
-import Subscription, {
-  PLAN_LIMITS,
-} from "../Modals/Subscription.js";
+import { getOrCreateActiveSubscription } from "../services/subscriptionLifecycle.js";
 
 const UPLOAD_DIR = path.resolve(process.cwd(), "uploads");
 
@@ -35,35 +33,7 @@ export const streamVideo = async (req, res) => {
       });
     }
 
-    // Get active subscription
-    let subscription = await Subscription.findOne({
-      userId,
-      status: "active",
-    }).sort({ createdAt: -1 });
-
-    // Check expiry
-    if (
-      subscription &&
-      subscription.expiryDate &&
-      subscription.expiryDate <= new Date()
-    ) {
-      subscription.status = "expired";
-      await subscription.save();
-      subscription = null;
-    }
-
-    // Assign Free plan if no active subscription
-    if (!subscription) {
-      subscription = await Subscription.create({
-        userId,
-        plan: "Free",
-        status: "active",
-        startDate: new Date(),
-        expiryDate: null,
-        dailyDownloadLimit: PLAN_LIMITS.Free.daily,
-        monthlyDownloadLimit: PLAN_LIMITS.Free.monthly,
-      });
-    }
+    const subscription = await getOrCreateActiveSubscription(userId);
 
     const currentPlan = subscription.plan;
     const requiredPlan = selectedVideo.requiredPlan || "Free";

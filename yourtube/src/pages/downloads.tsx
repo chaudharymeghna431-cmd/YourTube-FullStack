@@ -115,6 +115,9 @@ const Downloads = () => {
         `/download/${videoId}`,
         {
           responseType: "blob",
+          params: {
+            downloadRecordId: item._id,
+          },
         }
       );
 

@@ -18,7 +18,7 @@ const planRanks: Record<string, number> = {
 const Index = () => {
   const router = useRouter();
   const { id } = router.query;
-  const { user } = useUser();
+  const { user, authLoading } = useUser();
 
   const [videos, setvideo] = useState<any>(null);
   const [video, setvide] = useState<any>(null);
@@ -26,6 +26,8 @@ const Index = () => {
 
   const [downloadLoading, setDownloadLoading] = useState(false);
   const [downloadMessage, setDownloadMessage] = useState("");
+  const [autoplayCountdown, setAutoplayCountdown] =
+    useState<number | null>(null);
 
   const [userPlan, setUserPlan] = useState("Free");
   const [subscriptionLoading, setSubscriptionLoading] = useState(true);
@@ -55,6 +57,11 @@ const Index = () => {
 
   // Fetch current subscription
   useEffect(() => {
+    if (authLoading) {
+      setSubscriptionLoading(true);
+      return;
+    }
+
     const fetchSubscription = async () => {
       if (!user?._id) {
         setUserPlan("Free");
@@ -63,6 +70,7 @@ const Index = () => {
       }
 
       try {
+        setSubscriptionLoading(true);
         const response = await axiosInstance.get(
           "/subscription/details"
         );
@@ -79,7 +87,7 @@ const Index = () => {
     };
 
     fetchSubscription();
-  }, [user?._id]);
+  }, [user?._id, authLoading]);
 
   // Check video access
   const requiredPlan = videos?.requiredPlan || "Free";
@@ -89,6 +97,57 @@ const Index = () => {
     (planRanks[userPlan] !== undefined &&
       planRanks[userPlan] >=
         (planRanks[requiredPlan] ?? 99));
+
+  const nextVideo = Array.isArray(video)
+    ? video.find((candidate: any) => {
+        if (candidate._id === videos?._id) return false;
+
+        const candidatePlanRank =
+          planRanks[candidate.requiredPlan || "Free"];
+
+        return (
+          candidatePlanRank !== undefined &&
+          planRanks[userPlan] >= candidatePlanRank
+        );
+      })
+    : null;
+  const nextVideoId = nextVideo?._id;
+  const shouldAutoPlay = router.query.autoplay === "1";
+
+  useEffect(() => {
+    setAutoplayCountdown(null);
+  }, [id]);
+
+  useEffect(() => {
+    if (autoplayCountdown === null || !nextVideoId) return;
+
+    if (autoplayCountdown === 0) {
+      setAutoplayCountdown(null);
+      void router.push(`/watch/${nextVideoId}?autoplay=1`);
+      return;
+    }
+
+    const timer = window.setTimeout(
+      () =>
+        setAutoplayCountdown((countdown) =>
+          countdown === null ? null : countdown - 1
+        ),
+      1000
+    );
+
+    return () => window.clearTimeout(timer);
+  }, [autoplayCountdown, nextVideoId, router]);
+
+  const handlePlaybackEnded = () => {
+    if (nextVideoId) setAutoplayCountdown(5);
+  };
+
+  const handlePlayNow = () => {
+    if (!nextVideoId) return;
+
+    setAutoplayCountdown(null);
+    void router.push(`/watch/${nextVideoId}?autoplay=1`);
+  };
 
   // Download video
   const handleDownload = async () => {
@@ -165,7 +224,7 @@ const Index = () => {
     }
   };
 
-  if (loading || subscriptionLoading) {
+  if (authLoading || loading || subscriptionLoading) {
     return <div className="p-6">Loading...</div>;
   }
 
@@ -204,8 +263,59 @@ const Index = () => {
                   View Subscription Plans
                 </button>
               </div>
+            ) : user?._id ? (
+              <div className="relative">
+                <Videopplayer
+                  video={videos}
+                  onPlaybackEnded={handlePlaybackEnded}
+                  autoPlay={shouldAutoPlay}
+                />
+                {autoplayCountdown !== null && nextVideo && (
+                  <div className="absolute inset-0 z-20 flex items-end justify-center bg-black/70 p-3 sm:items-center sm:p-6">
+                    <div className="w-full max-w-md rounded-xl bg-white p-4 text-gray-900 shadow-xl sm:p-5">
+                      <p className="mb-3 text-sm font-medium text-gray-600">
+                        Next video in {autoplayCountdown} seconds
+                      </p>
+                      <div className="flex items-center gap-3">
+                        {nextVideo.thumbnail ? (
+                          <img
+                            src={nextVideo.thumbnail}
+                            alt={`${nextVideo.videotitle} thumbnail`}
+                            className="h-16 w-28 flex-shrink-0 rounded object-cover sm:h-20 sm:w-36"
+                          />
+                        ) : (
+                          <div className="flex h-16 w-28 flex-shrink-0 items-center justify-center rounded bg-gray-200 text-xs text-gray-500 sm:h-20 sm:w-36">
+                            No thumbnail
+                          </div>
+                        )}
+                        <h2 className="line-clamp-2 font-semibold">
+                          {nextVideo.videotitle}
+                        </h2>
+                      </div>
+                      <div className="mt-4 flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setAutoplayCountdown(null)}
+                          className="rounded-lg border border-gray-300 px-4 py-2 font-medium hover:bg-gray-100"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handlePlayNow}
+                          className="rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700"
+                        >
+                          Play Now
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             ) : (
-              <Videopplayer video={videos} />
+              <div className="flex min-h-[350px] items-center justify-center rounded-xl bg-gray-900 p-8 text-center text-white">
+                Please sign in to watch this video.
+              </div>
             )}
 
             {hasVideoAccess && (
@@ -230,7 +340,7 @@ const Index = () => {
                 </div>
 
                 <VideoInfo video={videos} />
-                <Comments videoId={id} />
+                <Comments videoId={typeof id === "string" ? id : ""} />
               </>
             )}
           </div>

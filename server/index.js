@@ -6,7 +6,11 @@ import dotenv from "dotenv";
 import bodyParser from "body-parser";
 import mongoose from "mongoose";
 import path from "path";
+import { fileURLToPath } from "url";
 
+import Payment from "./Modals/Payment.js";
+import PaymentNotification from "./Modals/PaymentNotification.js";
+import Subscription from "./Modals/Subscription.js";
 import userroutes from "./routes/auth.js";
 import videoroutes from "./routes/video.js";
 import likeroutes from "./routes/like.js";
@@ -14,12 +18,27 @@ import watchlaterroutes from "./routes/watchlater.js";
 import historyrroutes from "./routes/history.js";
 import commentroutes from "./routes/comment.js";
 import downloadRoutes from "./routes/Download.js";
+import { cleanupStaleDownloadReservations } from "./controllers/Download.js";
 import subscriptionRoutes from "./routes/Subscription.js";
 import streamRoutes from "./routes/Stream.js";
 import paymentRoutes from "./routes/Payment.js";
-dotenv.config();
+import { startSubscriptionExpiryScheduler } from "./services/subscriptionLifecycle.js";
+dotenv.config({ path: fileURLToPath(new URL("./.env", import.meta.url)) });
 const app = express();
 const httpServer = http.createServer(app);
+const allowedOrigins = (
+  process.env.CLIENT_ORIGINS || "http://localhost:3000"
+)
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+if (process.env.TRUST_PROXY_HOPS) {
+  const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS);
+  if (Number.isInteger(trustProxyHops) && trustProxyHops >= 0) {
+    app.set("trust proxy", trustProxyHops);
+  }
+}
 
 const io = new Server(httpServer, {
   cors: {
@@ -46,6 +65,8 @@ const pendingRequests = new Map();
 const MAX_PARTICIPANTS = 10;
 const MAX_CHAT_LENGTH = 2000;
 const MAX_FILE_MESSAGE_LENGTH = 1_500_000;
+const MEETING_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // ========================================
 // ROOM HELPERS
@@ -184,9 +205,19 @@ io.on("connection", (socket) => {
     }
 
     const roomId = meetingId.trim();
+    if (!MEETING_ID_PATTERN.test(roomId)) {
+      socket.emit("meeting-error", "Invalid meeting ID.");
+      return;
+    }
 
     if (socketRooms.has(socket.id)) {
       socket.emit("meeting-error", "Leave your current meeting first.");
+      return;
+    }
+
+    const isNewRoom = !roomParticipants.has(roomId);
+    if (isNewRoom && data?.createRoom !== true) {
+      socket.emit("meeting-error", "This meeting does not exist or has ended.");
       return;
     }
 
@@ -197,7 +228,7 @@ io.on("connection", (socket) => {
     }
 
     // Create room state when the first user joins.
-    if (!roomParticipants.has(roomId)) {
+    if (isNewRoom) {
       roomParticipants.set(roomId, new Set());
       roomNames.set(roomId, new Map());
       roomStates.set(roomId, new Map());
@@ -724,7 +755,17 @@ io.on("connection", (socket) => {
 // EXISTING EXPRESS ROUTES
 // ========================================
 
-app.use(cors());
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error("Origin is not allowed by CORS"));
+    },
+    credentials: true,
+  })
+);
 
 app.use(express.json({ limit: "30mb" }));
 app.use(express.urlencoded({ limit: "30mb", extended: true }));
@@ -754,6 +795,49 @@ app.use("/payment", paymentRoutes);
 const PORT = process.env.PORT || 5000;
 const DBURL = process.env.DB_URL;
 
+const ensureLocalReplicaSet = (connectionString) => {
+  const localMongoUri =
+    /^mongodb:\/\/(?:[^@/]+@)?127\.0\.0\.1:27017(?=,|\/|\?|$)/i;
+  if (!localMongoUri.test(connectionString)) return connectionString;
+
+  const hashIndex = connectionString.indexOf("#");
+  const fragment = hashIndex === -1 ? "" : connectionString.slice(hashIndex);
+  const withoutFragment =
+    hashIndex === -1 ? connectionString : connectionString.slice(0, hashIndex);
+  const queryIndex = withoutFragment.indexOf("?");
+  const base = queryIndex === -1
+    ? withoutFragment
+    : withoutFragment.slice(0, queryIndex);
+  const query = queryIndex === -1
+    ? ""
+    : withoutFragment.slice(queryIndex + 1);
+  const options = query ? query.split("&").filter(Boolean) : [];
+  const replicaSetOptions = options.filter((option) => {
+    const rawKey = option.split("=", 1)[0].replace(/\+/g, " ");
+    try {
+      return decodeURIComponent(rawKey).toLowerCase() === "replicaset";
+    } catch {
+      return rawKey.toLowerCase() === "replicaset";
+    }
+  });
+  let existingReplicaSet = "";
+  if (replicaSetOptions.length === 1) {
+    try {
+      existingReplicaSet = decodeURIComponent(
+        (replicaSetOptions[0].split("=")[1] || "").replace(/\+/g, " ")
+      );
+    } catch {
+      existingReplicaSet = "";
+    }
+  }
+  if (existingReplicaSet === "rs0") {
+    return connectionString;
+  }
+
+  const preservedOptions = options.filter((option) => !replicaSetOptions.includes(option));
+  return `${base}?${[...preservedOptions, "replicaSet=rs0"].join("&")}${fragment}`;
+};
+
 async function startServer() {
   try {
     if (!DBURL) {
@@ -762,14 +846,38 @@ async function startServer() {
       );
     }
 
-    await mongoose.connect(DBURL);
+    await mongoose.connect(ensureLocalReplicaSet(DBURL));
     console.log("MongoDB connected successfully");
+
+    await Payment.createIndexes();
+    console.log("Payment indexes ensured successfully");
+
+    await PaymentNotification.createIndexes();
+    console.log("Payment notification indexes ensured successfully");
+
+    await Subscription.createIndexes();
+    console.log("Subscription indexes ensured successfully");
+
+    cleanupStaleDownloadReservations().catch((error) => {
+      console.error("Initial stale download cleanup failed:", error);
+    });
+    startSubscriptionExpiryScheduler();
+
+    const cleanupInterval = setInterval(() => {
+      cleanupStaleDownloadReservations().catch((error) => {
+        console.error("Periodic stale download cleanup failed:", error);
+      });
+    }, 5 * 60 * 1000);
+    cleanupInterval.unref?.();
 
     httpServer.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
     });
   } catch (error) {
-    console.error("Backend startup failed:", error.message);
+    console.error(
+      "Backend startup failed:",
+      error.code || error.name || "UNKNOWN"
+    );
   }
 }
 

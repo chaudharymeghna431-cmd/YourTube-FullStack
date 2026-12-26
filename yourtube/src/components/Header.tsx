@@ -1,5 +1,14 @@
-import { Bell, Menu, Mic, Search, User, VideoIcon } from "lucide-react";
-import React, { useState } from "react";
+import {
+  Bell,
+  Menu,
+  Mic,
+  Moon,
+  Search,
+  Sun,
+  User,
+  VideoIcon,
+} from "lucide-react";
+import React, { useEffect, useState } from "react";
 import { Button } from "./ui/button";
 import Link from "next/link";
 import { Input } from "./ui/input";
@@ -14,9 +23,23 @@ import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 import Channeldialogue from "./channeldialogue";
 import { useRouter } from "next/router";
 import { useUser } from "@/lib/AuthContext";
+import { useTheme } from "@/lib/ThemeContext";
+import { toast } from "sonner";
 
 const Header = () => {
-  const { user, logout, handlegooglesignin } = useUser();
+  const {
+    user,
+    logout,
+    handlegooglesignin,
+    authenticationError,
+    clearAuthenticationError,
+  } = useUser();
+  const {
+    preference,
+    resolvedTheme,
+    toggleTheme,
+    useAutomaticTheme,
+  } = useTheme();
   // const user: any = {
   //   id: "1",
   //   name: "John Doe",
@@ -26,6 +49,13 @@ const Header = () => {
   const [searchQuery, setSearchQuery] = useState("");
   const [isdialogeopen, setisdialogeopen] = useState(false);
   const router = useRouter();
+
+  useEffect(() => {
+    if (!authenticationError) return;
+    toast.error(authenticationError);
+    clearAuthenticationError();
+  }, [authenticationError, clearAuthenticationError]);
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     if (searchQuery.trim()) {
@@ -38,7 +68,7 @@ const Header = () => {
     }
   };
   return (
-    <header className="flex items-center justify-between px-4 py-2 bg-white border-b">
+    <header className="flex items-center justify-between px-4 py-2 bg-background text-foreground border-b">
       <div className="flex items-center gap-4">
         <Button variant="ghost" size="icon">
           <Menu className="w-6 h-6" />
@@ -78,6 +108,29 @@ const Header = () => {
         </Button>
       </form>
       <div className="flex items-center gap-2">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={toggleTheme}
+          aria-label={`Switch to ${resolvedTheme === "light" ? "dark" : "light"} theme`}
+          title={`Switch to ${resolvedTheme === "light" ? "dark" : "light"} theme`}
+        >
+          {resolvedTheme === "light" ? (
+            <Moon className="h-5 w-5" />
+          ) : (
+            <Sun className="h-5 w-5" />
+          )}
+        </Button>
+        {preference !== "auto" && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={useAutomaticTheme}
+            title="Return to the automatic IST schedule"
+          >
+            Auto
+          </Button>
+        )}
         {user ? (
           <>
             <Button variant="ghost" size="icon">
@@ -123,6 +176,9 @@ const Header = () => {
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild>
                   <Link href="/watch-later">Watch later</Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href="/security">Security</Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={logout}>Sign out</DropdownMenuItem>

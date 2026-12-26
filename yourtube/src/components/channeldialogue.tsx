@@ -54,7 +54,7 @@ const Channeldialogue = ({ isopen, onclose, channeldata, mode }: any) => {
       description: formData.description,
     };
     const response = await axiosInstance.patch(
-      `/user/update/${user._id}`,
+      "/user/update",
       payload
     );
     login(response?.data);

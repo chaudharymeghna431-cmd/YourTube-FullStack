@@ -1,6 +1,7 @@
 import Subscription, {
   PLAN_LIMITS,
 } from "../Modals/Subscription.js";
+import { getOrCreateActiveSubscription } from "../services/subscriptionLifecycle.js";
 
 // Get UTC date keys
 const getDateKeys = () => {
@@ -10,72 +11,6 @@ const getDateKeys = () => {
     today: now.toISOString().slice(0, 10),
     month: now.toISOString().slice(0, 7),
   };
-};
-
-// Create Free subscription
-const createFreeSubscription = async (userId) => {
-  try {
-    return await Subscription.create({
-      userId,
-      plan: "Free",
-      status: "active",
-      startDate: new Date(),
-      expiryDate: null,
-
-      dailyDownloadLimit: PLAN_LIMITS.Free.daily,
-      monthlyDownloadLimit: PLAN_LIMITS.Free.monthly,
-
-      dailyDownloadsUsed: 0,
-      monthlyDownloadsUsed: 0,
-
-      dailyUsageDate: "",
-      monthlyUsageMonth: "",
-
-      cancelAtPeriodEnd: false,
-    });
-  } catch (error) {
-    if (error.code === 11000) {
-      const existing = await Subscription.findOne({
-        userId,
-        status: "active",
-      });
-
-      if (existing) return existing;
-    }
-
-    throw error;
-  }
-};
-
-// Get active subscription or assign Free plan
-const getOrCreateSubscription = async (userId) => {
-  let subscription = await Subscription.findOne({
-    userId,
-    status: "active",
-  }).sort({ createdAt: -1 });
-
-  const now = new Date();
-
-  // Handle expired subscription
-  if (
-    subscription &&
-    subscription.expiryDate &&
-    subscription.expiryDate <= now
-  ) {
-    subscription.status = "expired";
-    subscription.cancelAtPeriodEnd = false;
-
-    await subscription.save();
-
-    subscription = null;
-  }
-
-  // Automatically assign Free plan
-  if (!subscription) {
-    subscription = await createFreeSubscription(userId);
-  }
-
-  return subscription;
 };
 
 // Reset daily and monthly download quotas
@@ -115,7 +50,7 @@ export const getSubscriptionDetails = async (req, res) => {
   try {
     const userId = req.user._id;
 
-    let subscription = await getOrCreateSubscription(userId);
+    let subscription = await getOrCreateActiveSubscription(userId);
 
     const { today, month } = getDateKeys();
 
@@ -195,6 +130,69 @@ export const getSubscriptionDetails = async (req, res) => {
   }
 };
 
+export const getSubscriptionHistory = async (req, res) => {
+  try {
+    const page = req.query.page === undefined ? 1 : Number(req.query.page);
+    const requestedLimit =
+      req.query.limit === undefined ? 20 : Number(req.query.limit);
+
+    if (
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      !Number.isSafeInteger(requestedLimit) ||
+      requestedLimit < 1
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid subscription history pagination",
+      });
+    }
+
+    const limit = Math.min(requestedLimit, 50);
+    const filter = { userId: req.user._id };
+    const [subscriptions, total] = await Promise.all([
+      Subscription.find(filter)
+        .select(
+          "plan startDate expiryDate status cancelAtPeriodEnd cancelledAt cancellationReason paymentId"
+        )
+        .sort({ startDate: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .populate({ path: "paymentId", select: "billingCycle" })
+        .lean(),
+      Subscription.countDocuments(filter),
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      subscriptions: subscriptions.map((subscription) => ({
+        _id: subscription._id,
+        plan: subscription.plan,
+        startDate: subscription.startDate,
+        expiryDate: subscription.expiryDate,
+        status: subscription.status,
+        billingCycle: subscription.paymentId?.billingCycle || null,
+        cancelAtPeriodEnd: subscription.cancelAtPeriodEnd || false,
+        cancelledAt: subscription.cancelledAt || null,
+        cancellationReason: subscription.cancellationReason || null,
+      })),
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    console.error("Subscription history error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to fetch subscription history",
+    });
+  }
+};
+
 // ACTIVATE SUBSCRIPTION
 // Paid subscriptions can only be activated through verified payment
 export const activateSubscription = async (req, res) => {
@@ -234,10 +232,39 @@ export const cancelSubscription = async (req, res) => {
   try {
     const userId = req.user._id;
     const { reason } = req.body;
+    const now = new Date();
 
-    const subscription = await getOrCreateSubscription(userId);
+    let subscription = await Subscription.findOneAndUpdate(
+      {
+        userId,
+        status: "active",
+        plan: {
+          $in: Object.keys(PLAN_LIMITS).filter((plan) => plan !== "Free"),
+        },
+        expiryDate: { $gt: now },
+        cancelAtPeriodEnd: { $ne: true },
+      },
+      {
+        $set: {
+          cancelAtPeriodEnd: true,
+          cancelledAt: now,
+          cancellationReason:
+            typeof reason === "string"
+              ? reason.trim().slice(0, 500)
+              : "",
+        },
+      },
+      { new: true }
+    );
 
-    if (subscription.plan === "Free") {
+    if (!subscription) {
+      subscription = await Subscription.findOne({
+        userId,
+        status: "active",
+      });
+    }
+
+    if (!subscription || subscription.plan === "Free") {
       return res.status(400).json({
         success: false,
         message: "No paid subscription available to cancel",
@@ -258,28 +285,20 @@ export const cancelSubscription = async (req, res) => {
       });
     }
 
-    if (subscription.cancelAtPeriodEnd) {
-      return res.status(400).json({
+    if (!subscription.cancelAtPeriodEnd) {
+      return res.status(409).json({
         success: false,
-        message: "Cancellation is already scheduled",
+        message: "Unable to schedule subscription cancellation",
       });
     }
-
-    subscription.cancelAtPeriodEnd = true;
-    subscription.cancelledAt = new Date();
-
-    subscription.cancellationReason =
-      typeof reason === "string"
-        ? reason.trim().slice(0, 500)
-        : "";
-
-    await subscription.save();
 
     return res.status(200).json({
       success: true,
       message: "Subscription cancellation scheduled successfully",
       expiryDate: subscription.expiryDate,
       cancelAtPeriodEnd: true,
+      cancelledAt: subscription.cancelledAt,
+      cancellationReason: subscription.cancellationReason,
     });
   } catch (error) {
     console.error("Subscription cancellation error:", error);

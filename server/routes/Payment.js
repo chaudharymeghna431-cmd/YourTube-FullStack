@@ -3,6 +3,7 @@ import express from "express";
 import {
   createPaymentOrder,
   verifyPayment,
+  updateCheckoutStatus,
   getPaymentHistory,
   downloadInvoice,
 } from "../controllers/Payment.js";
@@ -15,6 +16,7 @@ routes.use(verifyFirebaseToken);
 
 routes.post("/create-order", createPaymentOrder);
 routes.post("/verify", verifyPayment);
+routes.post("/checkout-status", updateCheckoutStatus);
 routes.get("/history", getPaymentHistory);
 routes.get("/invoice/:paymentId", downloadInvoice);
 export default routes;

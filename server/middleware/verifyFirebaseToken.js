@@ -1,57 +1,80 @@
-import admin from "../config/firebaseAdmin.js";
-import User from "../Modals/Auth.js";
+import LoginActivity from "../Modals/LoginActivity.js";
+import TrustedDevice from "../Modals/TrustedDevice.js";
+import {
+  hashToken,
+  readCookie,
+  SESSION_COOKIE,
+  TRUSTED_DEVICE_COOKIE,
+  verifyFirebaseIdentity,
+} from "../services/authSecurity.js";
 
 const verifyFirebaseToken = async (req, res, next) => {
   try {
-    const authHeader = req.headers.authorization;
+    const { user, decodedToken } = await verifyFirebaseIdentity(req);
+    const trustedDeviceToken = readCookie(req, TRUSTED_DEVICE_COOKIE);
+    const sessionToken = readCookie(req, SESSION_COOKIE);
 
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return res.status(401).json({
-        success: false,
-        message: "Authentication token required",
+    if (!trustedDeviceToken || !sessionToken) {
+      return res.status(403).json({
+        code: "SECURITY_VERIFICATION_REQUIRED",
+        message: "Verify this device before accessing your account.",
       });
     }
 
-    const token = authHeader.split(" ")[1];
-
-    // Verify Firebase ID token
-    const decodedToken = await admin.verifyIdToken(token);
-
-    if (!decodedToken.email) {
-      return res.status(401).json({
-        success: false,
-        message: "Verified email not found",
-      });
-    }
-
-    const normalizedEmail = decodedToken.email.trim().toLowerCase();
-
-    const user = await User.findOne({
-      email: normalizedEmail,
+    const trustedDevice = await TrustedDevice.findOne({
+      userId: user._id,
+      tokenHash: hashToken(trustedDeviceToken),
+      revokedAt: null,
+      expiresAt: { $gt: new Date() },
+      pendingVerification: false,
     });
-
-    if (!user) {
-      return res.status(401).json({
-        success: false,
-        message: "User account not found",
+    if (!trustedDevice) {
+      return res.status(403).json({
+        code: "SECURITY_VERIFICATION_REQUIRED",
+        message: "Verify this device before accessing your account.",
       });
+    }
+
+    const session = await LoginActivity.findOne({
+      userId: user._id,
+      trustedDeviceId: trustedDevice._id,
+      sessionTokenHash: hashToken(sessionToken),
+      revokedAt: null,
+      expiresAt: { $gt: new Date() },
+    });
+    if (!session) {
+      return res.status(401).json({
+        code: "SESSION_REVOKED",
+        message: "This session is no longer active. Sign in again.",
+      });
+    }
+
+    const now = new Date();
+    if (now.getTime() - session.lastSeenAt.getTime() > 5 * 60 * 1000) {
+      await LoginActivity.updateOne(
+        { _id: session._id, revokedAt: null },
+        { $set: { lastSeenAt: now } }
+      );
+      session.lastSeenAt = now;
     }
 
     req.user = user;
     req.firebaseUser = decodedToken;
-
-    next();
-
+    req.trustedDevice = trustedDevice;
+    req.session = session;
+    return next();
   } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({ message: error.message });
+    }
+
     console.error(
       "Firebase authentication error:",
-      error.code,
-      error.message
+      error.code || "TOKEN_VERIFICATION_FAILED"
     );
-
     return res.status(401).json({
       success: false,
-      message: "Invalid or expired authentication token",
+      message: "Invalid, expired, or revoked authentication token.",
     });
   }
 };

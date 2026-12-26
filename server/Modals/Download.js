@@ -71,6 +71,11 @@ const downloadSchema = new mongoose.Schema(
       required: true,
     },
 
+    quotaReservationId: {
+      type: String,
+      default: null,
+    },
+
     errorMessage: {
       type: String,
       default: "",
@@ -92,5 +97,10 @@ downloadSchema.index({
   userId: 1,
   downloadDate: -1,
 });
+
+downloadSchema.index(
+  { quotaReservationId: 1 },
+  { sparse: true }
+);
 
 export default mongoose.model("Download", downloadSchema);

@@ -7,12 +7,14 @@ import { io, Socket } from "socket.io-client";
 type Participant = { id: string; name: string; stream?: MediaStream; handRaised?: boolean; micOn?: boolean; cameraOn?: boolean; speaking?: boolean; quality?: string; };
 type ChatMessage = { id: string; sender: string; name: string; text: string; time: string; fileName?: string; fileData?: string };
 type SignalData = { from: string; signal: Peer.SignalData };
+type VideoCallProps = { initialMeetingId?: string };
 const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:5000";
+const MEETING_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export default function VideoCall() {
+export default function VideoCall({ initialMeetingId = "" }: VideoCallProps) {
   const [name, setName] = useState("");
   const [meetingId, setMeetingId] = useState("");
-  const [joinId, setJoinId] = useState("");
+  const [joinId, setJoinId] = useState(initialMeetingId);
   const [myId, setMyId] = useState("");
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -41,6 +43,7 @@ export default function VideoCall() {
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
   const peersRef = useRef<Map<string, Peer.Instance>>(new Map());
   const roomRef = useRef("");
+  const createdMeetingIdRef = useRef("");
   const hostRef = useRef(false);
   const nameRef = useRef("");
   const joinedAtRef = useRef<number | null>(null);
@@ -57,8 +60,15 @@ export default function VideoCall() {
   }, [connected]);
   useEffect(() => {
     const saved = sessionStorage.getItem("video-call-session");
-    if (saved) { try { const s = JSON.parse(saved); setJoinId(s.roomId || ""); setName(s.name || ""); } catch {} }
-  }, []);
+    if (saved) {
+      try {
+        const session = JSON.parse(saved);
+        if (!initialMeetingId) setJoinId(session.roomId || "");
+        setName(session.name || "");
+      } catch {}
+    }
+    if (initialMeetingId) setJoinId(initialMeetingId);
+  }, [initialMeetingId]);
   const formatTime = (s: number) => [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map(v => String(v).padStart(2, "0")).join(":");
   const updateParticipant = useCallback((id: string, updates: Partial<Participant>) => setParticipants(prev => {
     const old = prev.find(p => p.id === id);
@@ -87,7 +97,7 @@ export default function VideoCall() {
   const connectSocket = () => {
     if (socketRef.current) { if (socketRef.current.connected) { setStatus("Already connected to server."); return; } socketRef.current.connect(); return; }
     const socket = io(BACKEND_URL, { reconnection: true, reconnectionAttempts: Infinity, reconnectionDelay: 1000 }); socketRef.current = socket;
-    socket.on("connect", () => { setMyId(socket.id || ""); setStatus("Connected to server."); if (roomRef.current) socket.emit("join-room", { meetingId: roomRef.current, name: nameRef.current }); });
+    socket.on("connect", () => { setMyId(socket.id || ""); setStatus("Connected to server."); if (roomRef.current) socket.emit("join-room", { meetingId: roomRef.current, name: nameRef.current, createRoom: roomRef.current === createdMeetingIdRef.current }); });
     socket.on("connect_error", e => { console.error(e); setStatus("Server connection failed. Check backend URL/server."); });
     socket.on("host-status", (value: boolean) => { setIsHost(value); hostRef.current = value; });
     socket.on("join-request", (request: { requestId: string; name: string }) => {
@@ -107,7 +117,7 @@ socket.on("join-rejected", () => {
   setConnected(false);
 });
     socket.on("meeting-error", (message: string) => { setStatus(message); roomRef.current = ""; joinedAtRef.current = null; setConnected(false); });
-    socket.on("room-joined", ({ meetingId: room }: { meetingId: string }) => { roomRef.current = room; setMeetingId(room); setJoinId(room); joinedAtRef.current = Date.now(); setConnected(true); setJoinRequests([]); setStatus("Joined meeting."); sessionStorage.setItem("video-call-session", JSON.stringify({ roomId: room, name: nameRef.current })); });
+    socket.on("room-joined", ({ meetingId: room }: { meetingId: string }) => { roomRef.current = room; createdMeetingIdRef.current = ""; setMeetingId(room); setJoinId(room); joinedAtRef.current = Date.now(); setConnected(true); setJoinRequests([]); setStatus("Joined meeting."); sessionStorage.setItem("video-call-session", JSON.stringify({ roomId: room, name: nameRef.current })); });
     socket.on("user-joined", ({ id, name: participantName }: { id: string; name: string }) => { if (id === socket.id) return; updateParticipant(id, { name: participantName || id.slice(0, 8) }); createPeer(id, true); });
     socket.on(
   "participant-list",
@@ -188,15 +198,26 @@ socket.on("join-rejected", () => {
       setStatus(audioOnlyMode ? "Microphone ready (audio-only)." : "Camera and microphone ready.");
     } catch (e) { console.error(e); setStatus("Permission/device error. Allow camera/mic, or try Audio-only mode."); }
   };
-  const createMeeting = () => { const id = crypto.randomUUID(); setMeetingId(id); setJoinId(id); setStatus("Meeting ID created. Connect, enable media, then join."); };
-  const copyMeetingLink = async () => { const id = meetingId || joinId; if (!id) return; const url = `${location.origin}/meet/${encodeURIComponent(id)}`; try { await navigator.clipboard.writeText(url); setStatus("Meeting link copied."); } catch { setStatus(`Share this meeting ID: ${id}`); } };
+  const createMeeting = () => {
+    if (connected || roomRef.current) {
+      setStatus("Leave the current meeting before creating another.");
+      return;
+    }
+    const id = crypto.randomUUID();
+    createdMeetingIdRef.current = id;
+    setMeetingId(id);
+    setJoinId(id);
+    setStatus("Meeting ID created. Connect, enable media, then join.");
+  };
+  const copyMeetingLink = async () => { if (!meetingId || !connected || !isHost) { setStatus("Join the meeting as host before sharing an invite link."); return; } const url = `${location.origin}/meet/${encodeURIComponent(meetingId)}`; try { await navigator.clipboard.writeText(url); setStatus("Meeting link copied."); } catch { setStatus(`Share this meeting ID: ${meetingId}`); } };
   const joinMeeting = () => {
     const id = joinId.trim(); if (!name.trim()) { setStatus("Enter your display name first."); return; }
     if (!id) { setStatus("Enter or create a meeting ID."); return; }
+    if (!MEETING_ID_PATTERN.test(id)) { setStatus("Enter a valid meeting ID."); return; }
     if (!socketRef.current?.connected) { setStatus("Connect to server first."); return; }
     if (!localStreamRef.current) { setStatus("Start camera/mic or choose Audio-only first."); return; }
     if (roomRef.current) { setStatus("Leave your current meeting first."); return; }
-    socketRef.current.emit("join-room", { meetingId: id, name: name.trim() }); setStatus("Requesting to join meeting...");
+    socketRef.current.emit("join-room", { meetingId: id, name: name.trim(), createRoom: id === createdMeetingIdRef.current }); setStatus("Requesting to join meeting...");
   };
   const broadcastState = (updates: { micOn?: boolean; cameraOn?: boolean; handRaised?: boolean }) => socketRef.current?.emit("participant-state", { meetingId: roomRef.current, ...updates });
   const toggleMic = () => { const next = !micOn; localStreamRef.current?.getAudioTracks().forEach(t => t.enabled = next); setMicOn(next); broadcastState({ micOn: next }); };
@@ -262,7 +283,7 @@ socket.on("join-rejected", () => {
       }
     `}</style>
     <h1>Real-time Video Meeting</h1><p role="status">{status}</p><p>{connected ? `Duration: ${formatTime(elapsedSeconds)}${isHost ? " · Host" : ""}` : "Not in a meeting"}</p>
-    <section style={panel}><h2>Meeting setup</h2><div style={row}><input style={input} value={name} onChange={e => setName(e.target.value)} placeholder="Your display name" aria-label="Display name"/><button onClick={createMeeting}>Create meeting</button><input style={input} value={joinId} onChange={e => setJoinId(e.target.value)} placeholder="Meeting ID" aria-label="Meeting ID"/><button onClick={copyMeetingLink} disabled={!meetingId && !joinId}>Copy meeting link</button><button onClick={connectSocket}>Connect to server</button></div><p>Meeting ID: <b>{meetingId || "Not created"}</b></p><div style={row}><button onClick={() => startCamera(false)} disabled={!!localStreamRef.current}>Enable camera + mic</button><button onClick={() => startCamera(true)} disabled={!!localStreamRef.current}>Audio-only mode</button><button onClick={joinMeeting} disabled={connected || meetingLocked}>Join meeting</button></div></section>
+    <section style={panel}><h2>Meeting setup</h2><div style={row}><input style={input} value={name} onChange={e => setName(e.target.value)} placeholder="Your display name" aria-label="Display name"/><button onClick={createMeeting} disabled={connected}>Create meeting</button><input style={input} value={joinId} onChange={e => setJoinId(e.target.value)} placeholder="Meeting ID" aria-label="Meeting ID"/><button onClick={copyMeetingLink} disabled={!meetingId || !connected || !isHost}>Copy meeting link</button><button onClick={connectSocket}>Connect to server</button></div><p>Meeting ID: <b>{meetingId || "Not created"}</b></p><div style={row}><button onClick={() => startCamera(false)} disabled={!!localStreamRef.current}>Enable camera + mic</button><button onClick={() => startCamera(true)} disabled={!!localStreamRef.current}>Audio-only mode</button><button onClick={joinMeeting} disabled={connected || meetingLocked}>Join meeting</button></div></section>
     {isHost && joinRequests.length > 0 && (
   <section style={panel}>
     <h2>Join Requests ({joinRequests.length})</h2>

@@ -28,6 +28,12 @@ const subscriptionSchema = new mongoose.Schema(
       index: true,
     },
 
+    paymentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Payment",
+      default: null,
+    },
+
     plan: {
       type: String,
       enum: ["Free", "Bronze", "Silver", "Gold"],
@@ -37,7 +43,7 @@ const subscriptionSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: ["active", "expired", "cancelled"],
+      enum: ["active", "expired", "cancelled", "scheduled"],
       default: "active",
       required: true,
     },
@@ -56,6 +62,12 @@ const subscriptionSchema = new mongoose.Schema(
     cancelAtPeriodEnd: {
       type: Boolean,
       default: false,
+    },
+
+    planChangeVersion: {
+      type: Number,
+      default: 0,
+      min: 0,
     },
 
     cancelledAt: {
@@ -106,6 +118,41 @@ const subscriptionSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+
+    quotaReservations: {
+      type: [String],
+      default: [],
+    },
+
+    quotaReservationDetails: {
+      type: [
+        new mongoose.Schema(
+          {
+            reservationId: { type: String, required: true },
+            createdAt: { type: Date, required: true },
+            lastHeartbeatAt: { type: Date, required: true },
+            leaseExpiresAt: { type: Date, default: null },
+            dailyKey: { type: String, required: true },
+            monthlyKey: { type: String, required: true },
+            state: {
+              type: String,
+              enum: ["pending", "active", "cleaning"],
+              default: "pending",
+              required: true,
+            },
+            cleanupClaimId: { type: String, default: null },
+            cleanupClaimExpiresAt: { type: Date, default: null },
+            downloadId: {
+              type: mongoose.Schema.Types.ObjectId,
+              ref: "Download",
+              default: null,
+            },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
   },
   {
     timestamps: true,
@@ -130,6 +177,30 @@ subscriptionSchema.index({
   status: 1,
   expiryDate: 1,
 });
+
+subscriptionSchema.index({
+  status: 1,
+  expiryDate: 1,
+  userId: 1,
+});
+
+subscriptionSchema.index({
+  userId: 1,
+  status: 1,
+  startDate: 1,
+});
+
+subscriptionSchema.index({
+  "quotaReservationDetails.lastHeartbeatAt": 1,
+});
+
+subscriptionSchema.index(
+  { paymentId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { paymentId: { $type: "objectId" } },
+  }
+);
 
 export default mongoose.model(
   "Subscription",

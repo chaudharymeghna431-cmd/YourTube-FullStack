@@ -1,5 +1,102 @@
+import mongoose from "mongoose";
 import video from "../Modals/video.js";
 import history from "../Modals/history.js";
+
+export const getPlaybackProgress = async (req, res) => {
+  const { videoId } = req.params;
+
+  if (!mongoose.Types.ObjectId.isValid(videoId)) {
+    return res.status(400).json({ message: "Invalid video ID" });
+  }
+
+  try {
+    const record = await history
+      .findOne({ viewer: req.user._id, videoid: videoId })
+      .select("positionSeconds durationSeconds completed");
+
+    return res.status(200).json({
+      success: true,
+      progress: {
+        positionSeconds: record?.positionSeconds || 0,
+        durationSeconds: record?.durationSeconds || 0,
+        completed: record?.completed || false,
+      },
+    });
+  } catch (error) {
+    console.error("Playback progress fetch error:", error);
+
+    return res.status(500).json({
+      message: "Unable to fetch playback progress",
+    });
+  }
+};
+
+export const savePlaybackProgress = async (req, res) => {
+  const { videoId } = req.params;
+  const { positionSeconds, durationSeconds, completed = false } = req.body;
+
+  if (
+    !mongoose.Types.ObjectId.isValid(videoId) ||
+    typeof positionSeconds !== "number" ||
+    !Number.isFinite(positionSeconds) ||
+    positionSeconds < 0 ||
+    typeof durationSeconds !== "number" ||
+    !Number.isFinite(durationSeconds) ||
+    durationSeconds <= 0 ||
+    typeof completed !== "boolean"
+  ) {
+    return res.status(400).json({
+      message: "Invalid playback progress",
+    });
+  }
+
+  const filter = { viewer: req.user._id, videoid: videoId };
+  const progress = {
+    positionSeconds: completed
+      ? durationSeconds
+      : Math.min(positionSeconds, durationSeconds),
+    durationSeconds,
+    completed,
+    createdAt: new Date(),
+  };
+
+  try {
+    try {
+      await history.findOneAndUpdate(
+        filter,
+        {
+          $set: progress,
+          $setOnInsert: {
+            viewer: req.user._id,
+            videoid: videoId,
+          },
+        },
+        { upsert: true, new: true, runValidators: true }
+      );
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+
+      await history.findOneAndUpdate(
+        filter,
+        { $set: progress },
+        { new: true, runValidators: true }
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      progress: {
+        ...progress,
+      },
+    });
+  } catch (error) {
+    console.error("Playback progress save error:", error);
+
+    return res.status(500).json({
+      message: "Unable to save playback progress",
+    });
+  }
+};
 
 export const handlehistory = async (req, res) => {
 const { userId } = req.body;
