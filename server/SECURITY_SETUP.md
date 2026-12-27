@@ -1,15 +1,17 @@
 # Login security configuration
 
-New or suspicious devices require a real SMTP email before the backend grants
-an application session. If the required settings are absent or mail delivery
-fails, login is denied; no OTP is returned by the API or written to logs.
+New or suspicious devices require an email sent through Resend before the
+backend grants an application session. If the required settings are absent or
+mail delivery fails, login is denied; no OTP is returned by the API or written
+to logs.
 
 Configure these values in the server's ignored `.env` file:
 
-- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`,
-  `SMTP_FROM`
-- Use `SMTP_SECURE=true` for implicit TLS (commonly port 465); for STARTTLS
-  submission (commonly port 587), use `SMTP_SECURE=false`.
+- `RESEND_API_KEY`: API key used to authenticate requests to Resend.
+- `EMAIL_FROM`: sender address used for outgoing email.
+- Verify the sender domain with Resend before production. Resend restricts
+  unverified senders to test recipients; a verified domain is required to send
+  production emails to arbitrary recipients.
 - `OTP_HASH_SECRET`: at least 32 bytes of random secret material. Generate one
   locally with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 - `CLIENT_ORIGINS`: comma-separated exact frontend origins, such as

@@ -1,54 +1,47 @@
-import nodemailer from "nodemailer";
+const getResendConfig = () => {
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.EMAIL_FROM;
 
-let transporter;
-
-export const assertEmailDeliveryConfigured = () => {
-  const requiredSettings = [
-    "SMTP_HOST",
-    "SMTP_PORT",
-    "SMTP_USER",
-    "SMTP_PASS",
-    "SMTP_FROM",
-  ];
-
-  if (requiredSettings.some((setting) => !process.env[setting])) {
+  if (!apiKey || !from) {
     throw new Error("OTP_EMAIL_NOT_CONFIGURED");
   }
-  const port = Number(process.env.SMTP_PORT);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error("OTP_EMAIL_NOT_CONFIGURED");
-  }
+
+  return { apiKey, from };
 };
 
-const getTransporter = () => {
-  assertEmailDeliveryConfigured();
+export const assertEmailDeliveryConfigured = () => {
+  getResendConfig();
+};
 
-  if (!transporter) {
-    const port = Number(process.env.SMTP_PORT);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) {
-      throw new Error("OTP_EMAIL_CONFIGURATION_INVALID");
-    }
+const sendEmail = async ({ to, subject, text }) => {
+  const { apiKey, from } = getResendConfig();
 
-    transporter = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port,
-      secure: process.env.SMTP_SECURE === "true",
-      requireTLS: process.env.SMTP_SECURE !== "true",
-      auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
-      },
-    });
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from,
+      to: [to],
+      subject,
+      text,
+    }),
+  });
+
+  const result = await response.json();
+
+  if (!response.ok) {
+    console.error("Resend email delivery failed:", result);
+    throw new Error("EMAIL_DELIVERY_FAILED");
   }
 
-  return transporter;
+  return result;
 };
 
 export const sendLoginOtp = async (email, otp) => {
-  const mailTransporter = getTransporter();
-
-  await mailTransporter.sendMail({
-    from: process.env.SMTP_FROM,
+  await sendEmail({
     to: email,
     subject: "Your YourTube security verification code",
     text: `Your YourTube verification code is ${otp}. It expires in 10 minutes. If you did not try to sign in, you can ignore this email.`,
@@ -57,25 +50,30 @@ export const sendLoginOtp = async (email, otp) => {
 
 const formatEmailDate = (date) => {
   if (!date) return "Not available";
+
   const parsedDate = new Date(date);
-  if (Number.isNaN(parsedDate.getTime())) return "Not available";
+
+  if (Number.isNaN(parsedDate.getTime())) {
+    return "Not available";
+  }
+
   return parsedDate.toLocaleString("en-IN", {
     timeZone: "Asia/Kolkata",
   });
 };
 
-export const sendPaymentNotification = async (
-  email,
-  details,
-  { transport = getTransporter() } = {}
-) => {
+export const sendPaymentNotification = async (email, details) => {
   const subjects = {
     success: "Your YourTube subscription payment is confirmed",
     failed: "Your YourTube subscription payment failed",
     cancelled: "Your YourTube subscription checkout was cancelled",
   };
+
   const subject = subjects[details.type];
-  if (!subject) throw new TypeError("Invalid payment notification type.");
+
+  if (!subject) {
+    throw new TypeError("Invalid payment notification type.");
+  }
 
   const lines = [
     details.type === "success"
@@ -99,16 +97,17 @@ export const sendPaymentNotification = async (
     } else if (details.subscriptionStatus) {
       lines.push(`Subscription status: ${details.subscriptionStatus}`);
     }
+
     lines.push(
       `Subscription expiry: ${formatEmailDate(details.subscriptionExpiry)}`
     );
+
     if (details.invoiceNumber) {
       lines.push(`Invoice number: ${details.invoiceNumber}`);
     }
   }
 
-  await transport.sendMail({
-    from: process.env.SMTP_FROM,
+  await sendEmail({
     to: email,
     subject,
     text: lines.join("\n"),
