@@ -97,7 +97,7 @@ cd YourTube-FullStack
 ### 2. Setup Backend
 
 ```bash
-cd yourtube
+cd server
 npm install
 npm start
 ```
