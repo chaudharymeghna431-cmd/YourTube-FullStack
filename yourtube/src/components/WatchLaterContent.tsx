@@ -91,10 +91,17 @@ export default function WatchLaterContent() {
           <div key={item._id} className="flex gap-4 group">
             <Link href={`/watch/${item.videoid._id}`} className="flex-shrink-0">
               <div className="relative w-40 aspect-video bg-gray-100 rounded overflow-hidden">
-                <video
-                  src={`${process.env.BACKEND_URL}/${item.videoid?.filepath}`}
-                  className="object-cover group-hover:scale-105 transition-transform duration-200"
-                />
+                {item.videoid?.thumbnail ? (
+                  <img
+                    src={item.videoid.thumbnail}
+                    alt={`${item.videoid.videotitle || "Video"} thumbnail`}
+                    className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-200"
+                  />
+                ) : (
+                  <div className="flex h-full items-center justify-center text-xs text-gray-500">
+                    No thumbnail
+                  </div>
+                )}
               </div>
             </Link>
 

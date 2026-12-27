@@ -95,18 +95,10 @@ const SearchResult = ({ query }: { query: string }) => {
     );
   }
 
-  const backendUrl =
-    process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:5000";
-
   return (
     <div className="space-y-6">
       <div className="space-y-4">
         {videos.map((video: any) => {
-          const filePath = (video.filepath || "").replace(/\\/g, "/");
-          const videoUrl = filePath
-            ? `${backendUrl.replace(/\/$/, "")}/${filePath.replace(/^\/+/, "")}`
-            : "";
-
           const createdAt = video.createdAt
             ? new Date(video.createdAt)
             : null;
@@ -118,12 +110,11 @@ const SearchResult = ({ query }: { query: string }) => {
                 className="flex-shrink-0"
               >
                 <div className="relative w-80 aspect-video bg-gray-100 rounded-lg overflow-hidden">
-                  {videoUrl ? (
-                    <video
-                      src={videoUrl}
+                  {video.thumbnail ? (
+                    <img
+                      src={video.thumbnail}
+                      alt={`${video.videotitle || "Video"} thumbnail`}
                       className="w-full h-full object-cover"
-                      preload="metadata"
-                      muted
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-gray-500">

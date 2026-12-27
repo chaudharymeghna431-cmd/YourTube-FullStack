@@ -5,7 +5,6 @@ import cors from "cors";
 import dotenv from "dotenv";
 import bodyParser from "body-parser";
 import mongoose from "mongoose";
-import path from "path";
 import { fileURLToPath } from "url";
 
 import Payment from "./Modals/Payment.js";
@@ -769,8 +768,6 @@ app.use(
 
 app.use(express.json({ limit: "30mb" }));
 app.use(express.urlencoded({ limit: "30mb", extended: true }));
-
-app.use("/uploads", express.static(path.join("uploads")));
 
 app.get("/", (req, res) => {
   res.send("YouTube backend is working");

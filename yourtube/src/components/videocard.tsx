@@ -12,10 +12,17 @@ export default function VideoCard({ video }: any) {
     <Link href={`/watch/${video?._id}`} className="group">
       <div className="space-y-3">
         <div className="relative aspect-video rounded-lg overflow-hidden bg-gray-100">
-          <video
-            src={`${process.env.NEXT_PUBLIC_BACKEND_URL}/${video?.filepath}`}
-            className="object-cover group-hover:scale-105 transition-transform duration-200"
-          />
+          {video?.thumbnail ? (
+            <img
+              src={video.thumbnail}
+              alt={`${video?.videotitle || "Video"} thumbnail`}
+              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+            />
+          ) : (
+            <div className="flex h-full items-center justify-center text-sm text-gray-500">
+              No thumbnail available
+            </div>
+          )}
 
           {/* Video Duration */}
           <div className="absolute bottom-2 right-2 bg-black/80 text-white text-xs px-1 rounded">

@@ -16,6 +16,13 @@ const planRanks = {
 
 export const streamVideo = async (req, res) => {
   try {
+    if (!req.user?._id) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required",
+      });
+    }
+
     const { videoId } = req.params;
     const userId = req.user._id;
 
